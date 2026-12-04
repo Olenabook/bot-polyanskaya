@@ -182,6 +182,8 @@ async def after_start(context, chat_id, uid, src, is_new):
         pass  # продажі: картка запуску, воронка-магніт або тест за міткою
     elif src in T.PRODUCTS:
         await show_product(chat_id, context, src)
+    elif src in groups():
+        await show_group(chat_id, context, src, uid=uid)
     elif src == "ask":
         await ask_start(chat_id, context, uid)
     elif src == "about":
@@ -219,9 +221,49 @@ async def show_about(chat_id, context, uid=0):
     await send(context.bot, chat_id, T.ABOUT, kb_nav(), T.PHOTOS.get("about"))
 
 
+def groups():
+    return getattr(T, "PRODUCT_GROUPS", {})
+
+
+def product_group(key):
+    """У якій папці лежить продукт (або None)."""
+    return next((g for g, (_, _, keys) in groups().items() if key in keys), None)
+
+
+def products_rows():
+    """Кнопки «Мої продукти»: за порядком T.PRODUCTS_MENU (продукти й папки), далі продукти поза меню й папками."""
+    order = list(getattr(T, "PRODUCTS_MENU", []))
+    order += [k for k in T.PRODUCTS if k not in order and not product_group(k)]
+    rows = []
+    for k in order:
+        if k in groups():
+            rows.append([(groups()[k][0], f"grp:{k}")])
+        elif k in T.PRODUCTS:
+            rows.append([(T.PRODUCTS[k][0], f"prod:{k}")])
+    return rows
+
+
+async def edit_or_send(chat_id, context, text, markup, edit_msg=None):
+    if edit_msg and edit_msg.text:
+        try:
+            await edit_msg.edit_text(text, parse_mode=HTML, reply_markup=markup, disable_web_page_preview=True)
+            return
+        except Exception:
+            pass
+    await context.bot.send_message(chat_id, text, parse_mode=HTML, reply_markup=markup, disable_web_page_preview=True)
+
+
+async def show_group(chat_id, context, gkey, edit_msg=None, uid=0):
+    db.log_ev(uid, "group", gkey)
+    _, title, keys = groups()[gkey]
+    rows = [[(T.PRODUCTS[k][0], f"prod:{k}")] for k in keys if k in T.PRODUCTS]
+    rows.append([(T.BTN_BACK, "products"), (T.BTN_HOME, "home")])
+    await edit_or_send(chat_id, context, title, kb(rows), edit_msg)
+
+
 async def show_products(chat_id, context, edit_msg=None, uid=0):
     db.log_ev(uid, "products")
-    rows = [[(name, f"prod:{key}")] for key, (name, _) in T.PRODUCTS.items()]
+    rows = products_rows()
     if launch:
         rows = launch.product_rows() + rows
     rows.append([(T.BTN_HOME, "home")])
@@ -236,7 +278,8 @@ async def show_products(chat_id, context, edit_msg=None, uid=0):
 
 async def show_product(chat_id, context, key, edit_msg=None):
     name, text = T.PRODUCTS[key]
-    markup = kb([[(T.BTN_WRITE_ME, f"write:{key}")], [(T.BTN_BACK, "products"), (T.BTN_HOME, "home")]])
+    grp = product_group(key)
+    markup = kb([[(T.BTN_WRITE_ME, f"write:{key}")], [(T.BTN_BACK, f"grp:{grp}" if grp else "products"), (T.BTN_HOME, "home")]])
     media = T.PRODUCT_PHOTOS.get(key)
     if edit_msg and edit_msg.text and not media_path(media):
         try:
@@ -328,6 +371,8 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif data.startswith("prod:") and data[5:] in T.PRODUCTS:
         db.log_ev(uid, "product", data[5:])
         await show_product(chat_id, context, data[5:], q.message)
+    elif data.startswith("grp:") and data[4:] in groups():
+        await show_group(chat_id, context, data[4:], q.message, uid)
     elif data.startswith("write:"):
         await ask_start(chat_id, context, uid, data[6:])
     elif data == "ask_cancel":
@@ -489,6 +534,8 @@ def report_text(day=None):
         name = T.EV_NAMES.get(e["ev"], e["ev"])
         if e["ev"] == "product" and e["extra"] in T.PRODUCTS:
             name = f"{T.EV_NAMES['product']} «{T.PRODUCTS[e['extra']][0]}»"
+        elif e["ev"] == "group" and e["extra"] in groups():
+            name = f"{T.EV_NAMES['group']} «{groups()[e['extra']][0]}»"
         acts.setdefault(name, set()).add(e["user_id"])
     top = sorted(acts.items(), key=lambda x: -len(x[1]))[:10]
     text = T.REPORT.format(
