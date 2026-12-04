@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 from telegram import (BotCommand, BotCommandScopeChat, InlineKeyboardButton, InlineKeyboardMarkup,
                       ReplyKeyboardMarkup, Update)
 from telegram.constants import ParseMode
-from telegram.error import Forbidden
+from telegram.error import Forbidden, NetworkError
 from telegram.ext import (Application, ApplicationBuilder, CallbackQueryHandler, CommandHandler, ContextTypes,
                           MessageHandler, filters)
 
@@ -613,6 +613,9 @@ async def report_job(context):
 
 async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE):
     log.exception("error", exc_info=context.error)
+    if isinstance(context.error, NetworkError):
+        # короткий збій зв'язку між сервером і Telegram: людину й адмінів не турбуємо, бот працює далі
+        return
     try:
         if isinstance(update, Update) and update.effective_chat and update.effective_chat.type == "private":
             await context.bot.send_message(update.effective_chat.id, T.ERROR_USER)
