@@ -177,6 +177,8 @@ async def after_start(context, chat_id, uid, src, is_new):
     """Що робити після старту (і після підписки на канал): подарунок новим і розділ за міткою ?start=..."""
     if (is_new or src == "gift") and T.GIFT_FILE:
         await send_gift(context.bot, chat_id, uid)
+    if getattr(T, "G27_ON", False) and (is_new or src in ("2027", "gift")):
+        await g27_intro(context.bot, chat_id)
     # Мітка ?start=... може одразу відкривати розділ: ?start=p1 → продукт p1, ?start=ask → запитання, ?start=about
     if launch and await launch.on_start(context, chat_id, uid, src):
         pass  # продажі: картка запуску, воронка-магніт або тест за міткою
@@ -203,6 +205,49 @@ async def send_gift(bot, chat_id, uid):
         db.log_ev(uid, "gift")
     except Exception as e:
         log.warning("gift: %s", e)
+
+
+# ================== подарунок-гра «Хто змінить ваше життя у 2027» ==================
+
+def digits_sum_steps(n):
+    """33 − місяць → згортання до однієї цифри. Повертає (рядки «3 + 0 = 3», підсумкова цифра)."""
+    lines = []
+    while n > 9:
+        ds = [int(d) for d in str(n)]
+        n = sum(ds)
+        lines.append(" + ".join(map(str, ds)) + f" = {n}")
+    return lines, n
+
+
+async def g27_intro(bot, chat_id):
+    await send(bot, chat_id, T.G27_INTRO, kb([[(T.BTN_G27_GO, "g27:go")]]), T.G27_PHOTO)
+
+
+async def g27_months(bot, chat_id, uid):
+    db.log_ev(uid, "g27_start")
+    rows = [[(T.G27_MONTHS[i + j], f"g27:m:{i + j + 1}") for j in range(3)] for i in range(0, 12, 3)]
+    await bot.send_message(chat_id, T.G27_STEP1, parse_mode=HTML, reply_markup=kb(rows))
+
+
+async def g27_result(bot, chat_id, uid, m):
+    diff = 33 - m
+    lines, n = digits_sum_steps(diff)
+    await bot.send_message(chat_id, T.G27_THINK)
+    await asyncio.sleep(1.5)
+    await bot.send_message(chat_id, T.G27_STEP3.format(month=T.G27_MONTHS[m - 1].lower(), m=m, diff=diff),
+                           parse_mode=HTML)
+    await asyncio.sleep(1.5)
+    lines = lines or [f"{diff}"]
+    lines[-1] = lines[-1].rsplit(" ", 1)[0] + f" <b>{n}</b>" if " = " in lines[-1] else f"<b>{n}</b>"
+    await bot.send_message(chat_id, T.G27_STEP4.format(lines="\n".join(lines)), parse_mode=HTML)
+    await asyncio.sleep(2)
+    db.kv(f"g27:{uid}", n)
+    db.log_ev(uid, "g27_done", str(n))
+    markup = kb([[(T.BTN_G27_ROZKLADY, "grp:rozklady"), (T.BTN_G27_YEAR, "grp:gliboki")],
+                 [(T.BTN_WRITE_ME, "write:g27")],
+                 [(T.BTN_G27_AGAIN, "g27:go")],
+                 [(T.BTN_HOME, "home")]])
+    await bot.send_message(chat_id, T.G27_RESULT.format(n=n, who=T.G27_WHO[n]), parse_mode=HTML, reply_markup=markup)
 
 
 async def menu_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -373,6 +418,11 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await show_product(chat_id, context, data[5:], q.message)
     elif data.startswith("grp:") and data[4:] in groups():
         await show_group(chat_id, context, data[4:], q.message, uid)
+    elif data == "g27:go":
+        await g27_months(context.bot, chat_id, uid)
+    elif data.startswith("g27:m:") and data[6:].isdigit() and 1 <= int(data[6:]) <= 12:
+        # окремою задачею: паузи «рахую…» не затримують відповіді іншим людям
+        context.application.create_task(g27_result(context.bot, chat_id, uid, int(data[6:])), update=update)
     elif data.startswith("write:"):
         await ask_start(chat_id, context, uid, data[6:])
     elif data == "ask_cancel":
@@ -467,7 +517,7 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         head = T.ADMIN_QUESTION.format(who=who(u), uid=uid, text=esc(text or msg.caption or "(голосове або файл нижче)"))
         if topic:
             title = launch.topic_title(topic) if launch else ""
-            title = title or T.PRODUCTS.get(topic, (topic,))[0]
+            title = title or (T.G27_TOPIC if topic == "g27" else T.PRODUCTS.get(topic, (topic,))[0])
             head = f"Тема: <b>{esc(title)}</b>\n" + head
         for a in config.ADMIN_IDS:
             try:
