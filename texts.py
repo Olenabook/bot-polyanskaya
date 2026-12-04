@@ -9,8 +9,9 @@ OWNER_NAME = "Марія"           # як звати власника (нази
 OWNER_ROD = "Марії"            # родовий відмінок (кого? Марії): «помічниця Марії», «відповідь від Марії»
 
 # ---------- Версія: змінюйте після кожного оновлення, адміни отримають «Бот оновлено» ----------
-VERSION = "1.2"
-NOTES = ["Розклади тепер повністю, як у Катерини: усі позиції видно одразу, без скорочень."]
+VERSION = "1.3"
+NOTES = ["Розклади тепер повністю, як у Катерини: усі позиції видно одразу, без скорочень.",
+         "До 9 глибоких розкладів додано картинки Катерини."]
 
 # ---------- Фото, відео, файли ----------
 # Файли лежать у папці images/ (Claude кладе їх туди сам, коли ви прикріплюєте фото в чат).
@@ -21,7 +22,15 @@ PHOTOS = {
     "contacts": "",     # до «Контакти»
 }
 PRODUCT_PHOTOS = {
-    # "p1": "images/p1.jpg",
+    "kokhannia": "images/rozklady/kokhannia.jpg",
+    "analiz_stosunkiv": "images/rozklady/analiz_stosunkiv.jpg",
+    "trykutnyk": "images/rozklady/trykutnyk.jpg",
+    "simia": "images/rozklady/simia.jpg",
+    "den_narodzhennia": "images/rozklady/den_narodzhennia.jpg",
+    "koleso": "images/rozklady/koleso.jpg",
+    "perlyny": "images/rozklady/perlyny.jpg",
+    "nazustrich_liubovi": "images/rozklady/nazustrich_liubovi.jpg",
+    "skarby": "images/rozklady/skarby.jpg",
 }
 
 # ---------- Подарунок після старту (за бажанням) ----------
