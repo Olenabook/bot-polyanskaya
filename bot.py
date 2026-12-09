@@ -177,7 +177,9 @@ async def after_start(context, chat_id, uid, src, is_new):
     """Що робити після старту (і після підписки на канал): подарунок новим і розділ за міткою ?start=..."""
     if (is_new or src == "gift") and T.GIFT_FILE:
         await send_gift(context.bot, chat_id, uid)
-    if getattr(T, "G27_ON", False) and (is_new or src in ("2027", "gift")):
+    if src == "udacha":
+        await ud_intro(context.bot, chat_id)
+    elif getattr(T, "G27_ON", False) and ((is_new and src != "kanal") or src in ("2027", "gift")):
         await g27_intro(context.bot, chat_id)
     # Мітка ?start=... може одразу відкривати розділ: ?start=p1 → продукт p1, ?start=ask → запитання, ?start=about
     if launch and await launch.on_start(context, chat_id, uid, src):
@@ -190,6 +192,8 @@ async def after_start(context, chat_id, uid, src, is_new):
         await ask_start(chat_id, context, uid)
     elif src == "about":
         await show_about(chat_id, context, uid)
+    elif src == "kanal":
+        await show_products(chat_id, context, uid=uid)
 
 
 async def send_gift(bot, chat_id, uid):
@@ -237,9 +241,7 @@ async def g27_result(bot, chat_id, uid, m):
     await bot.send_message(chat_id, T.G27_STEP3.format(month=T.G27_MONTHS[m - 1].lower(), m=m, diff=diff),
                            parse_mode=HTML)
     await asyncio.sleep(1.5)
-    lines = lines or [f"{diff}"]
-    lines[-1] = lines[-1].rsplit(" ", 1)[0] + f" <b>{n}</b>" if " = " in lines[-1] else f"<b>{n}</b>"
-    await bot.send_message(chat_id, T.G27_STEP4.format(lines="\n".join(lines)), parse_mode=HTML)
+    await bot.send_message(chat_id, T.G27_STEP4.format(lines=bold_last(lines, n, diff)), parse_mode=HTML)
     await asyncio.sleep(2)
     db.kv(f"g27:{uid}", n)
     db.log_ev(uid, "g27_done", str(n))
@@ -248,6 +250,94 @@ async def g27_result(bot, chat_id, uid, m):
                  [(T.BTN_G27_AGAIN, "g27:go")],
                  [(T.BTN_HOME, "home")]])
     await bot.send_message(chat_id, T.G27_RESULT.format(n=n, who=T.G27_WHO[n]), parse_mode=HTML, reply_markup=markup)
+
+
+def bold_last(lines, n, diff):
+    """Рядки згортання, де остання цифра жирна."""
+    lines = lines or [f"{diff}"]
+    lines[-1] = lines[-1].rsplit(" ", 1)[0] + f" <b>{n}</b>" if " = " in lines[-1] else f"<b>{n}</b>"
+    return "\n".join(lines)
+
+
+# ================== подарунок-гра «Де ваша удача у 2027» (канал) ==================
+
+async def ud_intro(bot, chat_id):
+    await bot.send_message(chat_id, T.UD_INTRO, parse_mode=HTML, reply_markup=kb([[(T.BTN_G27_GO, "ud:go")]]))
+
+
+async def ud_days(bot, chat_id, uid):
+    db.log_ev(uid, "ud_start")
+    rows = [[(str(d), f"ud:d:{d}") for d in range(i, min(i + 7, 32))] for i in range(1, 32, 7)]
+    await bot.send_message(chat_id, T.UD_STEP1, parse_mode=HTML, reply_markup=kb(rows))
+
+
+async def ud_result(bot, chat_id, uid, d):
+    diff = 64 - d
+    lines, n = digits_sum_steps(diff)
+    await bot.send_message(chat_id, T.G27_THINK)
+    await asyncio.sleep(1.5)
+    await bot.send_message(chat_id, T.UD_STEP2.format(d=d, diff=diff), parse_mode=HTML)
+    await asyncio.sleep(1.5)
+    await bot.send_message(chat_id, T.UD_STEP3.format(lines=bold_last(lines, n, diff)), parse_mode=HTML)
+    await asyncio.sleep(2)
+    db.kv(f"ud:{uid}", n)
+    db.log_ev(uid, "ud_done", str(n))
+    name, desc = T.UD_SPHERES[n]
+    markup = kb([[(T.BTN_G27_ROZKLADY, "grp:rozklady"), (T.BTN_G27_YEAR, "grp:gliboki")],
+                 [(T.BTN_WRITE_ME, "write:ud")],
+                 [(T.BTN_G27_AGAIN, "ud:go")],
+                 [(T.BTN_HOME, "home")]])
+    await bot.send_message(chat_id, T.UD_RESULT.format(n=n, name=name, desc=desc), parse_mode=HTML, reply_markup=markup)
+
+
+# ================== пост у канал ==================
+
+def kanal_markup(bot_username):
+    link = f"https://t.me/{bot_username}?start="
+    return InlineKeyboardMarkup([[InlineKeyboardButton(T.BTN_KANAL_GIFT, url=link + "udacha")],
+                                 [InlineKeyboardButton(T.BTN_KANAL_BOT, url=link + "kanal")]])
+
+
+async def kanal_preview(bot, chat_id, uid):
+    """Адмін бачить пост точно таким, як у каналі, і кнопку «Опублікувати»."""
+    state(uid, "")
+    await send(bot, chat_id, T.KANAL_POST, kanal_markup(bot.username), T.KANAL_PHOTO)
+    title = db.kv("kanal_title") or "канал"
+    await bot.send_message(chat_id, T.KANAL_PREVIEW.format(title=esc(title)), parse_mode=HTML,
+                           reply_markup=kb([[(T.BTN_KANAL_GO, "kp_go")], [(T.BTN_NOT_NOW, "kp_no")]]))
+
+
+async def kanal_publish(bot, chat_id):
+    kid = db.kv("kanal_id")
+    if not kid:
+        await bot.send_message(chat_id, T.KANAL_ASK)
+        return
+    try:
+        await send_strict(bot, int(kid), T.KANAL_POST, kanal_markup(bot.username), T.KANAL_PHOTO)
+        await bot.send_message(chat_id, T.KANAL_DONE)
+    except Exception as e:
+        await bot.send_message(chat_id, T.KANAL_FAIL.format(err=esc(str(e)[:200])), parse_mode=HTML)
+
+
+async def send_strict(bot, chat_id, text, markup, media):
+    """Як send(), але помилку не ховає: потрібна для каналу, щоб адмін бачив, чому не вийшло."""
+    path = media_path(media)
+    if path and len(text) <= 1000:
+        with open(path, "rb") as f:
+            return await bot.send_photo(chat_id, f, caption=text, parse_mode=HTML, reply_markup=markup)
+    if path:
+        with open(path, "rb") as f:
+            await bot.send_photo(chat_id, f)
+    return await bot.send_message(chat_id, text, parse_mode=HTML, reply_markup=markup, disable_web_page_preview=True)
+
+
+async def on_channel_post(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Бот адмін каналу: запам’ятовуємо канал, щоб публікувати в нього пост."""
+    chat = update.effective_chat
+    if chat and chat.type == "channel" and str(chat.id) != db.kv("kanal_id"):
+        db.kv("kanal_id", str(chat.id))
+        db.kv("kanal_title", chat.title or "")
+        log.info("channel remembered: %s %s", chat.id, chat.title)
 
 
 async def menu_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -367,7 +457,7 @@ async def show_admin(chat_id, context, edit_msg=None):
     total, week, src = db.stats()
     sources = "\n".join(f"• {esc(s)}: {n}" for s, n in src) or "• поки нікого"
     text = T.ADMIN_MENU.format(total=total, week=week, sources=sources)
-    rows = [[(T.BTN_BROADCAST, "bc"), (T.BTN_REPORT, "report")], [(T.BTN_STATS, "adm")]]
+    rows = [[(T.BTN_BROADCAST, "bc"), (T.BTN_REPORT, "report")], [(T.BTN_KANAL, "kp")], [(T.BTN_STATS, "adm")]]
     if launch:
         rows = launch.admin_rows() + rows
     markup = kb(rows)
@@ -423,6 +513,10 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif data.startswith("g27:m:") and data[6:].isdigit() and 1 <= int(data[6:]) <= 12:
         # окремою задачею: паузи «рахую…» не затримують відповіді іншим людям
         context.application.create_task(g27_result(context.bot, chat_id, uid, int(data[6:])), update=update)
+    elif data == "ud:go":
+        await ud_days(context.bot, chat_id, uid)
+    elif data.startswith("ud:d:") and data[5:].isdigit() and 1 <= int(data[5:]) <= 31:
+        context.application.create_task(ud_result(context.bot, chat_id, uid, int(data[5:])), update=update)
     elif data.startswith("write:"):
         await ask_start(chat_id, context, uid, data[6:])
     elif data == "ask_cancel":
@@ -436,6 +530,17 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await context.bot.send_message(chat_id, launch.members_text(), parse_mode=HTML)
     elif config.is_admin(uid) and launch and data == "wfptest":
         await launch.wfptest(context.bot, chat_id, uid)
+    elif config.is_admin(uid) and data == "kp":
+        if db.kv("kanal_id"):
+            await kanal_preview(context.bot, chat_id, uid)
+        else:
+            state(uid, "kp_wait")
+            await context.bot.send_message(chat_id, T.KANAL_ASK, reply_markup=kb([[(T.BTN_CANCEL, "kp_no")]]))
+    elif config.is_admin(uid) and data == "kp_go":
+        await kanal_publish(context.bot, chat_id)
+    elif config.is_admin(uid) and data == "kp_no":
+        state(uid, "")
+        await context.bot.send_message(chat_id, T.KANAL_CANCEL, reply_markup=kb_bottom(uid))
     elif config.is_admin(uid) and data == "bc":
         state(uid, "bc_wait")
         await context.bot.send_message(chat_id, T.BC_ASK, reply_markup=kb([[(T.BTN_CANCEL, "bc_no")]]))
@@ -499,6 +604,18 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     st = state(uid)
 
+    # 3а) Адмін пересилає пост із каналу: бот запам’ятовує канал і показує попередній перегляд
+    if config.is_admin(uid) and st == "kp_wait":
+        origin = getattr(msg, "forward_origin", None)
+        ch = getattr(origin, "chat", None)
+        if ch is None or getattr(ch, "type", "") != "channel":
+            await msg.reply_text(T.KANAL_NOT_FWD, reply_markup=kb([[(T.BTN_CANCEL, "kp_no")]]))
+            return
+        db.kv("kanal_id", str(ch.id))
+        db.kv("kanal_title", ch.title or "")
+        await kanal_preview(context.bot, chat_id, uid)
+        return
+
     # 3) Адмін готує розсилку: показуємо попередній перегляд
     if config.is_admin(uid) and st == "bc_wait":
         db.kv(f"bc_src:{uid}", f"{chat_id}:{msg.message_id}")
@@ -517,7 +634,7 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         head = T.ADMIN_QUESTION.format(who=who(u), uid=uid, text=esc(text or msg.caption or "(голосове або файл нижче)"))
         if topic:
             title = launch.topic_title(topic) if launch else ""
-            title = title or (T.G27_TOPIC if topic == "g27" else T.PRODUCTS.get(topic, (topic,))[0])
+            title = title or {"g27": T.G27_TOPIC, "ud": T.UD_TOPIC}.get(topic) or T.PRODUCTS.get(topic, (topic,))[0]
             head = f"Тема: <b>{esc(title)}</b>\n" + head
         for a in config.ADMIN_IDS:
             try:
@@ -652,6 +769,7 @@ def main():
     if launch:
         launch.add_handlers(app)  # /grupa і задачі продажів за розкладом
     app.add_handler(MessageHandler(filters.ChatType.PRIVATE & ~filters.COMMAND, on_message))
+    app.add_handler(MessageHandler(filters.UpdateType.CHANNEL_POSTS, on_channel_post))
     app.job_queue.run_repeating(report_job, interval=600, first=60)  # звіт о 9:00, один раз на день
     app.add_error_handler(on_error)
     log.info("Бот запускається")
