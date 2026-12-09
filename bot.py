@@ -10,7 +10,7 @@ from collections import Counter
 from datetime import datetime, timedelta
 
 from telegram import (BotCommand, BotCommandScopeChat, InlineKeyboardButton, InlineKeyboardMarkup,
-                      ReplyKeyboardMarkup, Update)
+                      ReplyKeyboardMarkup, Update, WebAppInfo)
 from telegram.constants import ParseMode
 from telegram.error import Forbidden, NetworkError
 from telegram.ext import (Application, ApplicationBuilder, CallbackQueryHandler, CommandHandler, ContextTypes,
@@ -19,6 +19,7 @@ from telegram.ext import (Application, ApplicationBuilder, CallbackQueryHandler,
 import config
 import db
 import texts as T
+import webapp
 
 # Доповнення продажів: якщо в папці є launch.py, бот уміє запуски й оплату. Помилки в ньому не ховаємо.
 if os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), "launch.py")):
@@ -53,9 +54,18 @@ def kb_bottom(uid):
 
 
 def kb(rows):
-    """rows: [[("Текст", "callback або https://посилання"), ...], ...]"""
-    return InlineKeyboardMarkup([[InlineKeyboardButton(t, url=d) if d.startswith("http") else
-                                  InlineKeyboardButton(t, callback_data=d) for t, d in r] for r in rows if r])
+    """rows: [[("Текст", "callback, https://посилання або webapp:https://застосунок"), ...], ...]"""
+    def btn(t, d):
+        if d.startswith("webapp:"):
+            return InlineKeyboardButton(t, web_app=WebAppInfo(d[7:]))
+        return InlineKeyboardButton(t, url=d) if d.startswith("http") else InlineKeyboardButton(t, callback_data=d)
+    return InlineKeyboardMarkup([[btn(t, d) for t, d in r] for r in rows if r])
+
+
+def app_row():
+    """Кнопка магічного застосунку (якщо в Railway є посилання на нього)."""
+    u = webapp.url()
+    return [(T.BTN_APP, "webapp:" + u)] if u else []
 
 
 def kb_nav(back=None):
@@ -179,11 +189,19 @@ async def after_start(context, chat_id, uid, src, is_new):
         await send_gift(context.bot, chat_id, uid)
     if src == "udacha":
         await ud_intro(context.bot, chat_id)
-    elif getattr(T, "G27_ON", False) and ((is_new and src != "kanal") or src in ("2027", "gift")):
+    elif getattr(T, "G27_ON", False) and ((is_new and src != "kanal" and src != "app" and not src.startswith("want_"))
+                                          or src in ("2027", "gift")):
         await g27_intro(context.bot, chat_id)
     # Мітка ?start=... може одразу відкривати розділ: ?start=p1 → продукт p1, ?start=ask → запитання, ?start=about
     if launch and await launch.on_start(context, chat_id, uid, src):
         pass  # продажі: картка запуску, воронка-магніт або тест за міткою
+    elif src.startswith("want_"):
+        await app_want(context, chat_id, uid, src[5:])
+    elif src == "app":
+        if app_row():
+            await context.bot.send_message(chat_id, T.APP_OPEN, parse_mode=HTML, reply_markup=kb([app_row()]))
+        else:
+            await show_products(chat_id, context, uid=uid)
     elif src in T.PRODUCTS:
         await show_product(chat_id, context, src)
     elif src in groups():
@@ -194,6 +212,20 @@ async def after_start(context, chat_id, uid, src, is_new):
         await show_about(chat_id, context, uid)
     elif src == "kanal":
         await show_products(chat_id, context, uid=uid)
+
+
+async def app_want(context, chat_id, uid, key):
+    """Людина в застосунку натиснула «Зв'язатися / Написати Катерині»: адмінам повідомлення, людині відповідь."""
+    if key not in T.PRODUCTS:
+        return await show_products(chat_id, context, uid=uid)
+    title = T.PRODUCTS[key][0]
+    db.log_ev(uid, "app_want", key)
+    try:
+        u = who(await context.bot.get_chat(uid))
+    except Exception:
+        u = str(uid)
+    await notify_admins(context.bot, T.ADMIN_APP_WANT.format(who=u, product=esc(title), src="магічний застосунок"))
+    await ask_start(chat_id, context, uid, topic=title, text=T.APP_WANT_OK.format(product=esc(title)))
 
 
 async def send_gift(bot, chat_id, uid):
@@ -425,6 +457,7 @@ async def show_products(chat_id, context, edit_msg=None, uid=0):
     rows = products_rows()
     if launch:
         rows = launch.product_rows() + rows
+    rows = [app_row()] + rows
     rows.append([(T.BTN_HOME, "home")])
     if edit_msg and edit_msg.text:
         try:
@@ -471,9 +504,9 @@ async def show_contacts(chat_id, context, uid=0):
     await send(context.bot, chat_id, T.CONTACTS, kb(rows), T.PHOTOS.get("contacts"))
 
 
-async def ask_start(chat_id, context, uid, topic=""):
+async def ask_start(chat_id, context, uid, topic="", text=None):
     state(uid, f"ask:{topic}")
-    await context.bot.send_message(chat_id, T.ASK, parse_mode=HTML,
+    await context.bot.send_message(chat_id, text or T.ASK, parse_mode=HTML,
                                    reply_markup=kb([[(T.BTN_CANCEL, "ask_cancel")]]))
 
 
@@ -768,6 +801,10 @@ async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE):
 
 async def post_init(app: Application):
     db.init()
+    try:
+        webapp.start(app.bot.username)  # магічний застосунок
+    except Exception as e:
+        log.warning("webapp: %s", e)
     if launch:
         launch.setup()
     await app.bot.set_my_commands([BotCommand("start", "Почати"), BotCommand("menu", "Меню")])
