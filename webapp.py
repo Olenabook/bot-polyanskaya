@@ -20,6 +20,8 @@ def url():
     u = os.environ.get("WEBAPP_URL", "").strip()
     if not u and os.environ.get("RAILWAY_PUBLIC_DOMAIN"):
         u = "https://" + os.environ["RAILWAY_PUBLIC_DOMAIN"].strip()
+    if not u:
+        u = getattr(T, "APP_URL", "")  # запасна адреса з texts.py
     return u.rstrip("/") + "/" if u.startswith("https://") else ""
 
 
