@@ -9,8 +9,8 @@ OWNER_NAME = "Катерина"        # як звати власника (на�
 OWNER_ROD = "Катерини"         # родовий відмінок (кого? Катерини): «відповідь від Катерини»
 
 # ---------- Версія: змінюйте після кожного оновлення, адміни отримають «Бот оновлено» ----------
-VERSION = "1.6"
-NOTES = ["Короткі збої зв'язку з Telegram більше не показують людям «Щось пішло не так»."]
+VERSION = "1.7"
+NOTES = ["У всіх розкладів, курсів, ігор, ритуалів, марафонів і консультації тепер є свої фото."]
 
 # ---------- Фото, відео, файли ----------
 # Файли лежать у папці images/ (Claude кладе їх туди сам, коли ви прикріплюєте фото в чат).
@@ -30,6 +30,19 @@ PRODUCT_PHOTOS = {
     "perlyny": "images/rozklady/perlyny.jpg",
     "nazustrich_liubovi": "images/rozklady/nazustrich_liubovi.jpg",
     "skarby": "images/rozklady/skarby.jpg",
+    "spivbesida": "images/products/spivbesida.jpg",
+    "odna_karta": "images/products/odna_karta.jpg",
+    "try_karty": "images/products/try_karty.jpg",
+    "karta_shliakhu": "images/products/karta_shliakhu.jpg",
+    "zdorovia": "images/products/zdorovia.jpg",
+    "konsult": "images/products/konsult.jpg",
+    "arkhetyp": "images/products/arkhetyp.jpg",
+    "rytualy": "images/products/rytualy.jpg",
+    "igry": "images/products/igry.jpg",
+    "kurs_tanets": "images/products/kurs_tanets.jpg",
+    "kurs_mag_taro": "images/products/kurs_mag_taro.jpg",
+    "kurs_runy": "images/products/kurs_runy.jpg",
+    "marafony": "images/products/marafony.jpg",
 }
 
 # ---------- Подарунок після старту (за бажанням) ----------
