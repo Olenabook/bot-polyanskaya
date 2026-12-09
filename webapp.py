@@ -38,7 +38,7 @@ def data_js(bot_username):
 
 
 def start(bot_username):
-    port = int(os.environ.get("PORT", "0") or 0)
+    port = int(os.environ.get("PORT", "") or (8080 if os.environ.get("RAILWAY_ENVIRONMENT") else 0))
     if not port:
         log.info("PORT не задано: застосунок не запускаю")
         return
