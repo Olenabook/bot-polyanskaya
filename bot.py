@@ -10,7 +10,7 @@ from collections import Counter
 from datetime import datetime, timedelta
 
 from telegram import (BotCommand, BotCommandScopeChat, InlineKeyboardButton, InlineKeyboardMarkup,
-                      ReplyKeyboardMarkup, Update, WebAppInfo)
+                      ReplyKeyboardMarkup, Update, WebAppInfo, KeyboardButton, MenuButtonWebApp)
 from telegram.constants import ParseMode
 from telegram.error import Forbidden, NetworkError
 from telegram.ext import (Application, ApplicationBuilder, CallbackQueryHandler, CommandHandler, ContextTypes,
@@ -47,7 +47,9 @@ def menu_buttons():
 
 def kb_bottom(uid):
     """Нижнє меню: широка головна кнопка зверху, далі по 2 в ряд. Адмінам ще «Керування»."""
-    rows = [[main_button()], [T.BTN_PRODUCTS, T.BTN_ASK], [T.BTN_CABINET, T.BTN_CONTACTS]]
+    u = webapp.url()  # «Розклади та курси» одразу відкриває магічний застосунок
+    prod = KeyboardButton(T.BTN_PRODUCTS, web_app=WebAppInfo(u)) if u else T.BTN_PRODUCTS
+    rows = [[main_button()], [prod, T.BTN_ASK], [T.BTN_CABINET, T.BTN_CONTACTS]]
     if config.is_admin(uid):
         rows.append([T.BTN_ADMIN])
     return ReplyKeyboardMarkup(rows, resize_keyboard=True, is_persistent=True)
@@ -803,6 +805,8 @@ async def post_init(app: Application):
     db.init()
     try:
         webapp.start(app.bot.username)  # магічний застосунок
+        if webapp.url():  # яскрава синя кнопка зліва від поля вводу
+            await app.bot.set_chat_menu_button(menu_button=MenuButtonWebApp(T.BTN_APP_MENU, WebAppInfo(webapp.url())))
     except Exception as e:
         log.warning("webapp: %s", e)
     if launch:
