@@ -310,25 +310,48 @@ async def kanal_preview(bot, chat_id, uid):
 async def kanal_publish(bot, chat_id):
     kid = db.kv("kanal_id")
     if not kid:
-        await bot.send_message(chat_id, T.KANAL_ASK)
+        await bot.send_message(chat_id, T.KANAL_ASK, parse_mode=HTML)
         return
     try:
-        await send_strict(bot, int(kid), T.KANAL_POST, kanal_markup(bot.username), T.KANAL_PHOTO)
+        thread = int(db.kv("kanal_thread") or 0) or None
+        await send_strict(bot, int(kid), T.KANAL_POST, kanal_markup(bot.username), T.KANAL_PHOTO, thread)
         await bot.send_message(chat_id, T.KANAL_DONE)
     except Exception as e:
         await bot.send_message(chat_id, T.KANAL_FAIL.format(err=esc(str(e)[:200])), parse_mode=HTML)
 
 
-async def send_strict(bot, chat_id, text, markup, media):
-    """Як send(), але помилку не ховає: потрібна для каналу, щоб адмін бачив, чому не вийшло."""
+async def send_strict(bot, chat_id, text, markup, media, thread=None):
+    """Як send(), але помилку не ховає: потрібна для каналу чи групи, щоб адмін бачив, чому не вийшло.
+    thread: гілка групи з гілками (куди написали /post)."""
     path = media_path(media)
     if path and len(text) <= 1000:
         with open(path, "rb") as f:
-            return await bot.send_photo(chat_id, f, caption=text, parse_mode=HTML, reply_markup=markup)
+            return await bot.send_photo(chat_id, f, caption=text, parse_mode=HTML, reply_markup=markup,
+                                        message_thread_id=thread)
     if path:
         with open(path, "rb") as f:
-            await bot.send_photo(chat_id, f)
-    return await bot.send_message(chat_id, text, parse_mode=HTML, reply_markup=markup, disable_web_page_preview=True)
+            await bot.send_photo(chat_id, f, message_thread_id=thread)
+    return await bot.send_message(chat_id, text, parse_mode=HTML, reply_markup=markup, disable_web_page_preview=True,
+                                  message_thread_id=thread)
+
+
+async def post_here(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Адмін пише /post у групі чи гілці: бот запам’ятовує, куди публікувати, і надсилає адміну попередній перегляд."""
+    msg, u = update.effective_message, update.effective_user
+    if not msg or not u or not config.is_admin(u.id):
+        return
+    chat = update.effective_chat
+    db.kv("kanal_id", str(chat.id))
+    db.kv("kanal_title", chat.title or "")
+    db.kv("kanal_thread", str(msg.message_thread_id) if msg.is_topic_message and msg.message_thread_id else "")
+    try:
+        await msg.delete()  # службове слово в групі не залишаємо
+    except Exception:
+        pass
+    try:
+        await kanal_preview(context.bot, u.id, u.id)
+    except Forbidden:
+        pass  # адмін ще не натискав «Старт» у боті
 
 
 async def on_channel_post(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -337,6 +360,7 @@ async def on_channel_post(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if chat and chat.type == "channel" and str(chat.id) != db.kv("kanal_id"):
         db.kv("kanal_id", str(chat.id))
         db.kv("kanal_title", chat.title or "")
+        db.kv("kanal_thread", "")
         log.info("channel remembered: %s %s", chat.id, chat.title)
 
 
@@ -535,7 +559,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await kanal_preview(context.bot, chat_id, uid)
         else:
             state(uid, "kp_wait")
-            await context.bot.send_message(chat_id, T.KANAL_ASK, reply_markup=kb([[(T.BTN_CANCEL, "kp_no")]]))
+            await context.bot.send_message(chat_id, T.KANAL_ASK, parse_mode=HTML, reply_markup=kb([[(T.BTN_CANCEL, "kp_no")]]))
     elif config.is_admin(uid) and data == "kp_go":
         await kanal_publish(context.bot, chat_id)
     elif config.is_admin(uid) and data == "kp_no":
@@ -613,6 +637,7 @@ async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         db.kv("kanal_id", str(ch.id))
         db.kv("kanal_title", ch.title or "")
+        db.kv("kanal_thread", "")
         await kanal_preview(context.bot, chat_id, uid)
         return
 
@@ -765,6 +790,7 @@ def main():
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("menu", menu_cmd))
     app.add_handler(CommandHandler("myid", myid))
+    app.add_handler(CommandHandler("post", post_here, filters=filters.ChatType.GROUPS))
     app.add_handler(CallbackQueryHandler(on_callback))
     if launch:
         launch.add_handlers(app)  # /grupa і задачі продажів за розкладом
