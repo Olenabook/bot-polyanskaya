@@ -13,7 +13,8 @@ from telegram import (BotCommand, BotCommandScopeChat, InlineKeyboardButton, Inl
                       ReplyKeyboardMarkup, Update)
 from telegram.constants import ParseMode
 from telegram.error import Forbidden, NetworkError
-from telegram.ext import (Application, ApplicationBuilder, CallbackQueryHandler, CommandHandler, ContextTypes,
+from telegram.ext import (Application, ApplicationBuilder, CallbackQueryHandler, ChatMemberHandler, CommandHandler,
+                          ContextTypes,
                           MessageHandler, filters)
 
 import config
@@ -362,6 +363,46 @@ async def on_channel_post(update: Update, context: ContextTypes.DEFAULT_TYPE):
         db.kv("kanal_title", chat.title or "")
         db.kv("kanal_thread", "")
         log.info("channel remembered: %s %s", chat.id, chat.title)
+
+
+# ================== привітання нових людей у групі ==================
+
+async def greet_member(bot, chat, user):
+    """Нова людина в групі: наступне привітання зі списку + кнопка подарунка. Кожну людину вітаємо один раз."""
+    if not user or user.is_bot or not T.GREET_NEW:
+        return
+    key = f"greeted:{chat.id}:{user.id}"
+    if db.kv(key):
+        return
+    db.kv(key, "1")  # ДО надсилання: два сповіщення про вхід не дадуть двох привітань
+    i = int(db.kv("greet_i") or 0)
+    db.kv("greet_i", str(i + 1))
+    n = len(T.GREET_NEW)
+    text = T.GREET_NEW[i % n].format(name=f'<a href="tg://user?id={user.id}">{esc(user.first_name or "друже")}</a>')
+    markup = InlineKeyboardMarkup([[InlineKeyboardButton(T.BTN_KANAL_GIFT, url=f"https://t.me/{bot.username}?start=udacha")]])
+    try:
+        await bot.send_message(chat.id, text, parse_mode=HTML, reply_markup=markup)
+        db.log_ev(user.id, "group_join")
+    except Exception as e:
+        log.warning("greet %s: %s", chat.id, e)
+    if i % n == n - 1:
+        await notify_admins(bot, T.GREET_OVER.format(n=n))
+
+
+async def on_new_members(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    msg = update.effective_message
+    for user in (msg.new_chat_members or []) if msg else []:
+        await greet_member(context.bot, update.effective_chat, user)
+
+
+async def on_chat_member(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    cm = update.chat_member
+    if not cm or cm.chat.type not in ("group", "supergroup"):
+        return
+    was_in = cm.old_chat_member.status in ("member", "administrator", "creator") or getattr(cm.old_chat_member, "is_member", False)
+    now_in = cm.new_chat_member.status in ("member", "administrator", "creator") or getattr(cm.new_chat_member, "is_member", False)
+    if now_in and not was_in:
+        await greet_member(context.bot, cm.chat, cm.new_chat_member.user)
 
 
 async def menu_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -796,6 +837,8 @@ def main():
         launch.add_handlers(app)  # /grupa і задачі продажів за розкладом
     app.add_handler(MessageHandler(filters.ChatType.PRIVATE & ~filters.COMMAND, on_message))
     app.add_handler(MessageHandler(filters.UpdateType.CHANNEL_POSTS, on_channel_post))
+    app.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, on_new_members))
+    app.add_handler(ChatMemberHandler(on_chat_member, ChatMemberHandler.CHAT_MEMBER))
     app.job_queue.run_repeating(report_job, interval=600, first=60)  # звіт о 9:00, один раз на день
     app.add_error_handler(on_error)
     log.info("Бот запускається")
